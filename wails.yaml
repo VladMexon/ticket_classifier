@@ -1,0 +1,27 @@
+version: 3
+project:
+  name: ticket_classifier
+  product_name: Классификатор заявок
+  identifier: ru.ticketclassifier.app
+  version: 0.3.0
+  description: Классификация заявок service desk по ключевым словам
+  package: gui
+  binary_name: ticket_classifier
+frontend:
+  directory: gui/frontend
+  output: dist
+  bindings:
+    typescript: true
+    interfaces: true
+build:
+  output: build/bin
+  tags:
+    - devtools
+dev:
+  exclude:
+    - .git
+    - .wails
+    - bin
+    - build
+    - gui/frontend/node_modules
+    - gui/frontend/dist

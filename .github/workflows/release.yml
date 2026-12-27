@@ -1,0 +1,144 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Сборка релиза (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Получение кода
+        uses: actions/checkout@v4
+
+      - name: Установка Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Установка Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gui/frontend/package-lock.json
+
+      - name: Сборка фронтенда
+        working-directory: gui/frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Сборка бинарников
+        shell: bash
+        run: |
+          mkdir -p build/release
+          ext=""
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ext=".exe"
+          fi
+
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o "build/release/ticket_classifier-cli${ext}" ./cmd/ticket_classifier
+
+          case "$RUNNER_OS" in
+            Linux)
+              CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags production,purego -ldflags "-w -s" -o build/release/ticket_classifier ./gui
+              ;;
+            Windows)
+              CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags production -ldflags "-H windowsgui -s -w" -o build/release/ticket_classifier.exe ./gui
+              ;;
+            macOS)
+              CGO_ENABLED=1 \
+              CGO_CFLAGS="-mmacosx-version-min=12.0" \
+              CGO_LDFLAGS="-mmacosx-version-min=12.0" \
+              MACOSX_DEPLOYMENT_TARGET=12.0 \
+              go build -trimpath -buildvcs=false -tags production -ldflags "-w -s" -o build/release/ticket_classifier ./gui
+              ;;
+            *)
+              echo "Неподдерживаемая ОС: $RUNNER_OS"
+              exit 1
+              ;;
+          esac
+
+          test -f "build/release/ticket_classifier${ext}"
+          test -f "build/release/ticket_classifier-cli${ext}"
+          ls -lh build/release
+
+      - name: Упаковка релиза (Linux и macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64|amd64) arch="amd64" ;;
+            arm64|aarch64) arch="arm64" ;;
+          esac
+          os="$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')"
+          name="ticket_classifier-${os}-${arch}"
+          root="package/${name}"
+
+          mkdir -p "${root}/docs" artifacts
+          cp build/release/ticket_classifier build/release/ticket_classifier-cli "${root}/"
+          cp categories.toml "${root}/"
+          cp docs/user-guide.md docs/user-guide.docx "${root}/docs/"
+          tar -C package -czf "artifacts/${name}.tar.gz" "${name}"
+          ls -lh artifacts
+
+      - name: Упаковка релиза (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "ticket_classifier-windows-amd64"
+          $root = "package/$name"
+
+          New-Item -ItemType Directory -Force -Path "$root/docs" | Out-Null
+          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
+          Copy-Item build/release/ticket_classifier.exe "$root/"
+          Copy-Item build/release/ticket_classifier-cli.exe "$root/"
+          Copy-Item categories.toml "$root/"
+          Copy-Item docs/user-guide.md, docs/user-guide.docx "$root/docs/"
+          Compress-Archive -Path $root -DestinationPath "artifacts/$name.zip" -Force
+          Get-ChildItem artifacts
+
+      - name: Загрузка артефактов
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Публикация GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Скачивание артефактов
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Список файлов релиза
+        run: ls -lh artifacts
+
+      - name: Создание релиза
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

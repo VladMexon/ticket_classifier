@@ -1,0 +1,9 @@
+/ticket_classifier
+/build
+/build/bin
+/.wails
+/classifier.model
+/settings.json
+/categories.default.toml
+/gui/frontend/node_modules
+/gui/frontend/dist

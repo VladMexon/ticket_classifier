@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Тесты и проверки
+    runs-on: ubuntu-latest
+    steps:
+      - name: Получение кода
+        uses: actions/checkout@v4
+
+      - name: Установка Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Установка Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gui/frontend/package-lock.json
+
+      - name: Проверка форматирования Go
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "Нужно выполнить gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Сборка фронтенда
+        working-directory: gui/frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: go vet
+        run: CGO_ENABLED=0 go vet -tags purego ./...
+
+      - name: Тесты Go
+        run: CGO_ENABLED=0 go test -tags purego -count=1 ./...
+
+  desktop:
+    name: Сборка приложения (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Получение кода
+        uses: actions/checkout@v4
+
+      - name: Установка Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Установка Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gui/frontend/package-lock.json
+
+      - name: Сборка фронтенда
+        working-directory: gui/frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Сборка CLI и GUI
+        shell: bash
+        run: |
+          mkdir -p build/release
+          ext=""
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ext=".exe"
+          fi
+
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "build/release/ticket_classifier-cli${ext}" ./cmd/ticket_classifier
+
+          case "$RUNNER_OS" in
+            Linux)
+              CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags production,purego -ldflags "-w -s" -o build/release/ticket_classifier ./gui
+              ;;
+            Windows)
+              CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags production -ldflags "-H windowsgui -w -s" -o build/release/ticket_classifier.exe ./gui
+              ;;
+            macOS)
+              CGO_ENABLED=1 \
+              CGO_CFLAGS="-mmacosx-version-min=12.0" \
+              CGO_LDFLAGS="-mmacosx-version-min=12.0" \
+              MACOSX_DEPLOYMENT_TARGET=12.0 \
+              go build -trimpath -buildvcs=false -tags production -ldflags "-w -s" -o build/release/ticket_classifier ./gui
+              ;;
+            *)
+              echo "Неподдерживаемая ОС: $RUNNER_OS"
+              exit 1
+              ;;
+          esac
+
+          ls -lh build/release
