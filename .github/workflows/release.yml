@@ -17,20 +17,22 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-          - macos-latest
+          # macos-latest указывает на arm64-образ macOS 26, который часто
+          # подолгу не получает runner; Intel-образ доступнее.
+          - macos-26-intel
     runs-on: ${{ matrix.os }}
     steps:
       - name: Получение кода
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Установка Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Установка Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -114,7 +116,7 @@ jobs:
           Get-ChildItem artifacts
 
       - name: Загрузка артефактов
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.os }}
           path: artifacts/*
@@ -127,7 +129,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Скачивание артефактов
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
@@ -136,7 +138,7 @@ jobs:
         run: ls -lh artifacts
 
       - name: Создание релиза
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: artifacts/*
           generate_release_notes: true
